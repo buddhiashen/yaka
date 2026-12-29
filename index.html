@@ -830,6 +830,23 @@ kbd {
     <div id="minimapWrap"><canvas id="minimap" width="154" height="154"></canvas></div>
 </div>
 
+
+<style>
+#expeditionPanel{position:fixed;left:22px;top:150px;width:290px;padding:13px 15px;background:rgba(5,10,8,.82);border:1px solid rgba(205,174,105,.35);border-left:3px solid #c7a45c;z-index:12;pointer-events:none;backdrop-filter:blur(8px);font:12px/1.55 system-ui;color:#d9dfd2;display:none}
+#expeditionPanel h3{font:600 12px Georgia,serif;letter-spacing:2px;color:#e2c47e;margin:0 0 7px}
+#missionLines{color:#c5d0c1} .missionDone{color:#9bc68c;text-decoration:line-through;opacity:.8}
+#statsPanel{position:fixed;inset:7% 15%;z-index:35;display:none;background:rgba(4,8,7,.96);border:1px solid rgba(211,180,111,.55);padding:26px 32px;color:#e8e2d3;box-shadow:0 25px 90px #000;overflow:auto}
+#statsPanel h2{font:32px Georgia,serif;letter-spacing:4px;color:#e0c27c;margin:0 0 8px}
+#statsGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0}
+.statTile{padding:15px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09)}.statTile b{display:block;font:24px Georgia;color:#f1d995}.statTile span{font-size:10px;letter-spacing:1.4px;color:#9fa99d}
+#statsClose{padding:10px 20px;background:#30291d;color:#ead8a7;border:1px solid #9b8048;cursor:pointer}
+#worldToast{position:fixed;bottom:13%;left:50%;transform:translateX(-50%);z-index:16;color:#f1d99c;text-shadow:0 2px 8px #000;letter-spacing:1px;font-size:12px;opacity:0;transition:opacity .4s;pointer-events:none}
+@media(max-width:700px){#expeditionPanel{top:auto;bottom:195px;left:10px;width:220px}#statsPanel{inset:3%;padding:18px}#statsGrid{grid-template-columns:repeat(2,1fr)}}
+</style>
+<div id="expeditionPanel"><h3>FIELD JOURNAL · CHAPTER I</h3><div id="missionLines"></div></div>
+<div id="statsPanel"><h2>EXPEDITION RECORD</h2><div style="color:#aab3a5">THE FORGOTTEN VILLAGE · HIGHLANDS FIELD REPORT</div><div id="statsGrid"></div><div id="statsExtra" style="line-height:1.8;color:#c4cbbb"></div><p style="color:#8f998c;font-size:11px">Press TAB or close to return to the village.</p><button id="statsClose">CLOSE REPORT</button></div>
+<div id="worldToast"></div>
+
 <div id="noteModal">
     <div id="notePaper">
         <div id="noteTitle"></div>
@@ -2037,6 +2054,7 @@ function findInteractable() {
     else if (targetInteractable.kind==='relic') pEl.textContent = 'Press [E] to Take Sacred Brass Oil Lamp';
     else if (targetInteractable.kind==='key') pEl.textContent = 'Press [E] to Take Rusty Brass Key';
     else if (targetInteractable.kind==='battery') pEl.textContent = 'Press [E] to Take Lamp Oil Flask (+45%)';
+    else if (targetInteractable.kind==='folklore') pEl.textContent = `Press [E] to Document ${targetInteractable.title}`;
     else if (targetInteractable.kind==='shrine') pEl.textContent = gameState.relics<3 ? `Ancient Stone Shrine (${gameState.relics}/3 Relics)` : 'Press [E] to Place the 3 Relics & Ignite the Shrine';
 }
 
@@ -2209,6 +2227,120 @@ function gameLoop() {
 
     renderer.render(scene, camera);
 }
+
+
+/* =========================================================
+   FIELD EXPANSION: JOURNAL, OPTIONAL OBJECTIVES, CULTURAL SET DRESSING
+   Additive patch: preserves the original Chapter I mission and controls.
+========================================================= */
+const expedition = {
+  startedAt: 0, playSeconds: 0, distance: 0, sprintSeconds: 0, notes: 0,
+  relics: 0, discoveries: 0, rain: false, rainClock: 0, statsOpen: false,
+  fragments: 0, fragmentsTotal: 4, visited: new Set(), lastPos: new THREE.Vector3()
+};
+const journalEl = document.getElementById('expeditionPanel'); journalEl.style.display='none';
+const missionEl = document.getElementById('missionLines');
+const statsPanel = document.getElementById('statsPanel');
+const worldToast = document.getElementById('worldToast');
+let worldToastTimer = 0;
+function fieldToast(t){ worldToast.textContent=t; worldToast.style.opacity='1'; worldToastTimer=3.2; }
+function fmtTime(t){const m=Math.floor(t/60),s=Math.floor(t%60);return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;}
+function renderJournal(){
+ const rows=[
+  [gameState.relics>=1,'Recover the brass oil lamp from the village cottage'],
+  [gameState.hasKey,'Find the old brass key beside the stream bridge'],
+  [gameState.relics>=2,"Search the Headman's House for the second lamp"],
+  [gameState.relics>=3,'Recover the herbalist’s lamp across the river'],
+  [gameState.notesRead>=4,'Read all four pages of the village field archive'],
+  [expedition.fragments>=4,'Optional: document the four village traditions'],
+  [gameState.shrineLit,'Return the lamps to the Stone Shrine']
+ ];
+ missionEl.innerHTML=rows.map(([ok,t])=>`<div class="${ok?'missionDone':''}">${ok?'✓':'◇'} ${t}</div>`).join('');
+}
+function openFieldReport(){
+ expedition.statsOpen=true; statsPanel.style.display='block';
+ const accuracy=gameState.relics+gameState.notesRead+expedition.fragments;
+ const data=[['FIELD TIME',fmtTime(expedition.playSeconds)],['DISTANCE',`${(expedition.distance/1000).toFixed(2)} km`],['RELICS',`${gameState.relics}/3`],['ARCHIVE PAGES',`${gameState.notesRead}/4`],['VILLAGE DISCOVERIES',`${expedition.fragments}/4`],['SPRINT TIME',fmtTime(expedition.sprintSeconds)]];
+ document.getElementById('statsGrid').innerHTML=data.map(([a,b])=>`<div class="statTile"><b>${b}</b><span>${a}</span></div>`).join('');
+ document.getElementById('statsExtra').innerHTML=`Difficulty: ${MODES[settings.mode].label}<br>Protective mantra uses: ${expedition.chants||0}<br>Optional discoveries: ${expedition.fragments}/4<br>Field assessment: ${gameState.shrineLit?'THE VILLAGE REMEMBERS':'EXPEDITION IN PROGRESS'}<br><br>“A place is remembered through the stories, craft and care of its people.”`;
+ if(document.pointerLockElement) document.exitPointerLock();
+}
+function closeFieldReport(){expedition.statsOpen=false;statsPanel.style.display='none';if(gameState.started&&!gameState.paused&&!gameState.ended)renderer.domElement.requestPointerLock();}
+document.getElementById('statsClose').addEventListener('click',closeFieldReport);
+
+// Four optional field-record markers, placed on safe clearings and built from simple geometry.
+const folkloreMarkers=[];
+function addFolkloreMarker(x,z,title,detail,kind){
+ const group=new THREE.Group();group.position.set(x,getTerrainHeight(x,z),z);
+ const stone=new THREE.Mesh(new THREE.CylinderGeometry(.42,.52,.18,8),new THREE.MeshStandardMaterial({color:0x625b49,roughness:1}));stone.position.y=.09;group.add(stone);
+ const plaque=new THREE.Mesh(new THREE.BoxGeometry(.44,.32,.055),new THREE.MeshStandardMaterial({color:0x8a6940,roughness:.82,metalness:.18}));plaque.position.y=.38;group.add(plaque);
+ const glow=new THREE.PointLight(0xd9b66c,1.25,3);glow.position.y=.8;group.add(glow);
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(.58,.018,5,24),new THREE.MeshBasicMaterial({color:0xc9a65f,transparent:true,opacity:.45}));ring.rotation.x=Math.PI/2;ring.position.y=.22;group.add(ring);
+ scene.add(group);const marker={kind:'folklore',group,mesh:plaque,x,z,title,body:detail,discovered:false,folkloreKind:kind};interactables.push(marker);folkloreMarkers.push(marker);
+}
+addFolkloreMarker(-18,-16,'THE AMBALAMA','Village rest shelters, or ambalama, were places where travellers could pause, share news and find shelter. This marker records the role of hospitality on old highland routes.','architecture');
+addFolkloreMarker(20,-39,'MASK-MAKING TRADITION','Sri Lankan mask traditions vary by region and performance context. Carved masks may appear in ritual drama and folk theatre; this archive marker is a respectful field note, not a claim that every mask has the same meaning.','craft');
+addFolkloreMarker(-31,-54,'THE PADDY TERRACES','Terraced fields, irrigation channels and shared water management shaped many hill-country settlements. The sound of water carries through the abandoned fields.','landscape');
+addFolkloreMarker(30,-76,'THE KOHOMBA TREE','The margosa tree (kohomba) is familiar in Sri Lankan village landscapes and traditional knowledge. This marker records the plant as part of the fictional village’s living landscape.','nature');
+
+// Additional environment details: arecanut palms, banana leaves, paddy bunds, stone drains and small shrine flags.
+const foliageMats=[0x263b27,0x354a2a,0x52603a,0x6a6335].map(c=>new THREE.MeshStandardMaterial({color:c,roughness:.96,side:THREE.DoubleSide}));
+function makeLeaf(x,y,z,rot,scale=1){const leaf=new THREE.Mesh(new THREE.PlaneGeometry(.32*scale,1.45*scale),foliageMats[Math.floor(Math.random()*foliageMats.length)]);leaf.position.set(x,y,z);leaf.rotation.set((Math.random()-.5)*.4,rot,(Math.random()-.5)*.35);leaf.geometry.translate(0,.55*scale,0);scene.add(leaf);return leaf;}
+function addArecanut(x,z){const h=5+Math.random()*2;const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.12,.2,h,7),new THREE.MeshStandardMaterial({color:0x59442d,roughness:1}));trunk.position.set(x,getTerrainHeight(x,z)+h/2,z);scene.add(trunk);for(let i=0;i<8;i++)makeLeaf(x+Math.cos(i*Math.PI/4)*.6,getTerrainHeight(x,z)+h-.25,z+Math.sin(i*Math.PI/4)*.6,i*Math.PI/4,1.15);}
+for(const [x,z] of [[-42,-8],[-47,-29],[43,-20],[48,-48],[-48,-72],[45,-88],[-8,-91],[12,-58]]) addArecanut(x,z);
+function addPaddyBund(x,z,len,rot=0){const b=new THREE.Mesh(new THREE.BoxGeometry(len,.18,.65),new THREE.MeshStandardMaterial({color:0x46502b,roughness:1}));b.position.set(x,getTerrainHeight(x,z)+.07,z);b.rotation.y=rot;scene.add(b);}
+addPaddyBund(-25,-31,12,.22);addPaddyBund(-29,-35,10,.22);addPaddyBund(27,-60,11,-.3);addPaddyBund(31,-64,10,-.3);
+// Low stone-lined drainage channels along paths.
+for(const [x,z,l] of [[-11,-21,7],[14,-48,8],[-35,-67,9]]){const m=new THREE.Mesh(new THREE.BoxGeometry(.22,.16,l),new THREE.MeshStandardMaterial({color:0x68604d,roughness:1}));m.position.set(x,getTerrainHeight(x,z)+.04,z);scene.add(m);}
+// Prayer flags are represented as plain weathered cloth strips; no sacred text is fabricated.
+const flagMat=new THREE.MeshStandardMaterial({color:0x8e4937,side:THREE.DoubleSide,roughness:1});
+for(let i=0;i<5;i++){const pole=new THREE.Mesh(new THREE.CylinderGeometry(.025,.035,2.4,5),new THREE.MeshStandardMaterial({color:0x493624}));pole.position.set(2+i*.48,getTerrainHeight(2+i*.48,-84)+1.2,-84);scene.add(pole);const cloth=new THREE.Mesh(new THREE.PlaneGeometry(.38,.22),flagMat);cloth.position.set(2.2+i*.48,getTerrainHeight(2+i*.48,-84)+2.12,-84);cloth.rotation.y=.15;scene.add(cloth);}
+
+// Rain system: toggles with weather cycle; particles are lightweight and camera-following.
+const rainCount=1100,rainPositions=new Float32Array(rainCount*3),rainGeo=new THREE.BufferGeometry();
+for(let i=0;i<rainCount;i++){rainPositions[i*3]=(Math.random()-.5)*48;rainPositions[i*3+1]=Math.random()*24;rainPositions[i*3+2]=(Math.random()-.5)*48;}
+rainGeo.setAttribute('position',new THREE.BufferAttribute(rainPositions,3));
+const rain=new THREE.Points(rainGeo,new THREE.PointsMaterial({color:0x9bb6c3,size:.075,transparent:true,opacity:.38,depthWrite:false}));rain.visible=false;scene.add(rain);
+const weatherFlash=new THREE.PointLight(0x9fb9d7,0,130);weatherFlash.position.set(0,22,-30);scene.add(weatherFlash);
+function updateWeather(dt){
+ expedition.rainClock+=dt;
+ if(expedition.rainClock>105){expedition.rainClock=0;expedition.rain=!expedition.rain;rain.visible=expedition.rain;fieldToast(expedition.rain?'Monsoon shower moving across the ridge':'The rain has passed. The forest is listening.');}
+ if(rain.visible&&gameState.started&&!gameState.paused){const a=rainGeo.attributes.position.array;for(let i=0;i<rainCount;i++){a[i*3+1]-=dt*17;if(a[i*3+1]<0){a[i*3+1]=18+Math.random()*6;a[i*3]=(Math.random()-.5)*48;a[i*3+2]=(Math.random()-.5)*48;}}rain.position.set(camera.position.x,0,camera.position.z);rainGeo.attributes.position.needsUpdate=true;}
+ weatherFlash.intensity=Math.max(0,weatherFlash.intensity-dt*7);if(Math.random()<dt*.012&&rain.visible){weatherFlash.intensity=7+Math.random()*9;sound.playClick(65);}
+}
+
+// Wrap the existing interaction handler to add optional discovery records without changing core pickups.
+const baseHandleInteract=handleInteract;
+handleInteract=function(){
+ if(targetInteractable&&targetInteractable.kind==='folklore'){
+  const m=targetInteractable;if(!m.discovered){m.discovered=true;m.group.visible=false;expedition.fragments++;expedition.discoveries++;sound.playPickup(false);fieldToast(`FIELD NOTE ADDED · ${m.title}`);renderJournal();}
+  gameState.readingNote=true;document.getElementById('noteTitle').textContent=m.title;document.getElementById('noteBody').textContent=m.body+'\n\n[FIELD ARCHIVE — OPTIONAL DISCOVERY]';document.getElementById('noteModal').style.display='flex';return;
+ }
+ const before={relics:gameState.relics,key:gameState.hasKey,notes:gameState.notesRead,shrine:gameState.shrineLit};baseHandleInteract();
+ if(gameState.relics!==before.relics){expedition.relics=gameState.relics;fieldToast('MAIN OBJECTIVE UPDATED');}
+ if(gameState.hasKey&&!before.key)fieldToast('KEY ACQUIRED · HEADMAN’S HOUSE UNLOCKED');
+ renderJournal();
+};
+
+// Stats and journal controls.
+document.addEventListener('keydown',e=>{
+ if(e.code==='Tab'&&gameState.started&&!gameState.ended&&!gameState.readingNote){e.preventDefault();if(expedition.statsOpen)closeFieldReport();else openFieldReport();}
+});
+const originalUpdateHUD=updateHUD;
+updateHUD=function(){originalUpdateHUD();renderJournal();};
+const originalResetGame=resetGame;
+resetGame=function(){originalResetGame();expedition.playSeconds=0;expedition.distance=0;expedition.sprintSeconds=0;expedition.fragments=0;expedition.discoveries=0;expedition.chants=0;expedition.visited.clear();expedition.lastPos.copy(player.position);folkloreMarkers.forEach(m=>{m.discovered=false;m.group.visible=true;});statsPanel.style.display='none';expedition.statsOpen=false;renderJournal();};
+const originalMovePlayer=movePlayer;
+movePlayer=function(dt){const old=player.position.clone();const result=originalMovePlayer(dt);if(gameState.started&&!gameState.paused&&!gameState.readingNote){const d=old.distanceTo(player.position);if(Number.isFinite(d))expedition.distance+=d;if(keys&&(keys['ShiftLeft']||keys['ShiftRight'])&&d>.01)expedition.sprintSeconds+=dt;}return result;};
+const originalGameLoop=gameLoop;
+// Additive runtime update is called from a small independent RAF; no changes to the original physics loop.
+let lastFieldFrame=performance.now();
+function fieldSystemsLoop(now){requestAnimationFrame(fieldSystemsLoop);const dt=Math.min((now-lastFieldFrame)/1000,.05);lastFieldFrame=now;
+ if(gameState.started&&!gameState.paused&&!gameState.ended&&!gameState.readingNote&&!expedition.statsOpen){journalEl.style.display='block';expedition.playSeconds+=dt;updateWeather(dt);} else if(!gameState.started){journalEl.style.display='none';}
+ if(worldToastTimer>0){worldToastTimer-=dt;if(worldToastTimer<=0)worldToast.style.opacity='0';}
+}
+requestAnimationFrame(fieldSystemsLoop);
+renderJournal();
 
 gameLoop();
 
